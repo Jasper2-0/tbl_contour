@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>contour — The Black Lotus (Takeover 1999)</title>
+<meta name="description" content="A JavaScript + WebGL2 port of Contour by The Black Lotus, 2nd place in the PC demo competition at Takeover 1999, checked call by call against the original's Direct3D stream recorded under Wine.">
+<style>
+  /* THE PALETTE IS THE DEMO'S OWN: its closing card (frame 1901 of the oracle) is bronze TBL
+     leaves on a near-black, smoke-grey ground — the leaves give the accent, the smoke the ground. */
+  :root {
+    --ink: #ece6dc;
+    --dim: #9a9087;
+    --line: #3a342e;
+    --bronze: #b08a5a;
+    --accent: #d6aa6e;
+  }
+  html, body { margin: 0; height: 100%; background: #0a0908; }
+  body {
+    display: grid; place-items: center;
+    color: var(--ink);
+    font: 14px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+    overflow: hidden;
+    -webkit-text-size-adjust: 100%;
+  }
+  /* 640x480, the original's display mode, letterboxed */
+  canvas { width: min(100vw, 133.333vh); height: min(75vw, 100vh); }
+
+  /* THE TITLE BACKGROUND IS THE DEMO ITSELF: once the pack is loaded the port renders the
+     "THE BLACK LOTUS" title moment (8 s) onto the canvas and the launcher dims it. */
+  canvas { transition: opacity .5s ease, filter .6s ease; }
+  body.poster canvas { opacity: .58; filter: grayscale(.3) brightness(.8) contrast(.92); }
+  body.playing canvas { opacity: 1; filter: none; }
+
+  #launch {
+    position: fixed; inset: 0; z-index: 2;
+    display: grid; place-content: center; justify-items: center;
+    gap: 2px; padding: 24px; text-align: center;
+    background:
+      radial-gradient(62% 50% at 50% 40%, rgba(10,9,8,.90) 0%, rgba(10,9,8,.66) 48%, rgba(10,9,8,.10) 100%),
+      linear-gradient(180deg, rgba(10,9,8,.82) 0%, rgba(10,9,8,.45) 35%, rgba(10,9,8,.55) 68%, rgba(10,9,8,.94) 100%);
+    transition: opacity .6s ease;
+  }
+  body.playing #launch { opacity: 0; pointer-events: none; }
+  body.ended #launch { opacity: 1; pointer-events: auto; }
+
+  #launch h1 {
+    margin: 0; font-size: clamp(44px, 12vw, 124px); font-weight: 600;
+    letter-spacing: -.02em; line-height: .95; text-transform: lowercase;
+  }
+  .by { color: var(--bronze); font-size: clamp(16px, 3.2vw, 24px); margin-top: 6px;
+        letter-spacing: .28em; text-transform: lowercase; }
+  .what { color: var(--dim); margin-top: 14px; }
+  .crew { color: var(--dim); margin-top: 4px; max-width: 60ch; text-wrap: balance; }
+  .crew b { color: var(--ink); font-weight: 500; }
+
+  #start {
+    margin-top: 26px; padding: 11px 30px; cursor: pointer;
+    background: transparent; color: var(--ink);
+    border: 1px solid var(--line); border-radius: 3px;
+    font: inherit; letter-spacing: .16em; text-transform: uppercase;
+    transition: border-color .2s ease, color .2s ease;
+  }
+  #start:hover { border-color: var(--accent); color: var(--accent); }
+  #start:disabled { opacity: .45; cursor: default; }
+
+  /* THE LOADING BAR (as wonder's): ~5.6 MB of assets and 40 JPEG decodes before anything can be
+     shown. Hidden until there is a fraction to report, so it never appears as an empty box. */
+  #bar {
+    margin-top: 16px; width: min(320px, 62vw); height: 2px;
+    background: var(--line); opacity: 0; transition: opacity .3s ease;
+  }
+  body.loading #bar { opacity: 1; }
+  #bar > i { display: block; height: 100%; width: 0;
+             background: var(--accent); transition: width .25s ease; }
+
+  .keys { color: var(--dim); margin-top: 20px; font-size: 12px; }
+  .keys kbd {
+    color: var(--ink); border: 1px solid var(--line); border-radius: 3px;
+    padding: 1px 6px; margin: 0 1px; font: inherit; font-size: 11px;
+  }
+  .mode { margin-top: 16px; font-size: 12px; color: var(--dim); }
+  .mode a { color: var(--dim); text-decoration: none; border-bottom: 1px solid var(--line); }
+  .mode a:hover { color: var(--accent); }
+  .src { margin-top: 18px; font-size: 12px; }
+  .src a { color: var(--dim); text-decoration: none; border-bottom: 1px solid var(--line); }
+  .src a:hover { color: var(--accent); }
+
+  #status {
+    position: fixed; left: 0; right: 0; bottom: 6%; z-index: 3;
+    text-align: center; color: var(--dim); font-size: 12px;
+    letter-spacing: .18em; text-transform: lowercase;
+    pointer-events: none; min-height: 1.2em;
+  }
+  html.headless #launch, html.headless canvas { transition: none; }
+</style>
+</head>
+<body>
+<canvas id="screen" width="640" height="480"></canvas>
+
+<div id="launch">
+  <h1>contour</h1>
+  <div class="by">the black lotus</div>
+  <div class="what">pc demo &middot; 2nd place, Takeover 1999</div>
+  <div class="crew">
+    code <b>Nix</b>, <b>Jace</b>, <b>Balance</b>, <b>Scid</b>, <b>Tim</b> &middot;
+    graphics <b>Saffron</b>, <b>Sick Sjaak</b> &middot; music <b>Crystal Score</b>
+  </div>
+
+  <button id="start" disabled>loading…</button>
+  <div id="bar"><i></i></div>
+
+  <div class="mode" id="mode"></div>
+  <div class="keys"><kbd>space</kbd> start &middot; <kbd>f</kbd> fullscreen &middot; <kbd>esc</kbd> stop</div>
+  <div class="src">
+    <a href="https://github.com/Jasper2-0/demoscene-restoration">source and restoration notes</a>
+  </div>
+</div>
+
+<div id="status"></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
