@@ -46,6 +46,49 @@ function sheet(show) {
   return sheets.get(show);
 }
 
+/** REMASTER ONLY: optical kerning for the font sheet, in x-units (1 = screen width; a sheet pixel is
+ *  1/sheet-width). Per glyph, from its table rect: per pixel row, the empty columns between the rect
+ *  edge and the first ink (luminance > 100) on each side. A pair's "air" is the row mean of the facing
+ *  empty space (each row capped at 24 sheet px); straight stems (H|H) are the reference and keep the
+ *  plain gap; a pair with more air closes by half the excess, but never to within 3 sheet px in any
+ *  row. Chosen by eye on every line of the show (2026-11-30). */
+const kerns = new WeakMap();
+function remasterKern(img) {
+  if (kerns.has(img)) return kerns.get(img);
+  const { width: W, bgra } = img, CAP = 24, ALPHA = 0.5, MIN = 3, GAP_PX = 0.013713653 * W;
+  const prof = new Map();
+  const profile = (c) => {
+    if (prof.has(c)) return prof.get(c);
+    const r = GLYPH_TABLE + 16 * c, x0 = Math.round(M.f32(r)), x1 = Math.round(M.f32(r + 8));
+    const ya = Math.round(Math.min(M.f32(r + 4), M.f32(r + 12))), yb = Math.round(Math.max(M.f32(r + 4), M.f32(r + 12)));
+    const L = [], R = [];
+    for (let y = ya; y < yb; y++) {
+      let a = -1, b = -1;
+      for (let x = x0; x < x1; x++) { const o = (y * W + x) * 4; if ((bgra[o] + bgra[o + 1] + bgra[o + 2]) / 3 > 100) { if (a < 0) a = x - x0; b = x1 - 1 - x; } }
+      L.push(a < 0 ? null : a); R.push(a < 0 ? null : b);
+    }
+    const p = { L, R }; prof.set(c, p); return p;
+  };
+  const air = (a, b) => {
+    const A = profile(a).R, B = profile(b).L, n = Math.min(A.length, B.length);
+    let s = 0; for (let y = 0; y < n; y++) s += Math.min((A[y] ?? CAP) + (B[y] ?? CAP), CAP);
+    return s / n;
+  };
+  const REF = air(0x48, 0x48);   // 'H' 'H'
+  const memo = new Map();
+  const kern = (a, b) => {
+    const key = a * 256 + b;
+    if (memo.has(key)) return memo.get(key);
+    const A = profile(a).R, B = profile(b).L;
+    let closest = Infinity; for (let y = 0; y < Math.min(A.length, B.length); y++) if (A[y] !== null && B[y] !== null) closest = Math.min(closest, A[y] + B[y]);
+    let k = -ALPHA * Math.max(0, air(a, b) - REF);
+    if (closest !== Infinity) k = Math.max(k, -(closest + GAP_PX - MIN));
+    const v = k / W; memo.set(key, v); return v;
+  };
+  kerns.set(img, kern);
+  return kern;
+}
+
 /** 0x41ccf0: a glyph (16 bytes: +0 vertex block, +4 width, +8 height, +0xc texture). */
 class Glyph {
   constructor(tex, u0, v0, u1, v1) {
@@ -91,19 +134,34 @@ export class Letters {
     const text = M.cstr(M.u32(param));
     if (text.length > 63) throw new Error('Letters: text overflows +0x40');
     this.letters = [];
+    // REMASTER: even letter spacing. The original advances each letter by its width w (the glyph
+    // rect, which fits the ink exactly, x 1.2) but 0x41cb00 lays the 6x6 grid out in steps of w/6, so
+    // six vertices span 5/6 w (the UVs, 0x41ccf0, step 1/5 and are right): every letter is followed
+    // by a gap of w/6, proportional to its own width (I 1.6 sheet px, M 10.4, W 11.4). The remaster
+    // advances by the drawn width plus one constant gap, GAP = the mean of the original's gaps over
+    // every letter of the show's texts (7.02 sheet px), so each line keeps its width within 3%.
+    // On top of that, pairs are kerned optically (remasterKern below), from the sheet's own pixels.
+    const GAP = 0.013713653, rm = !!show.remaster;
+    const kern = rm ? remasterKern(img) : null;
     let sum = 0;                                            // [esp+0x44], float32 per step
-    for (const chr of text) {
-      const ch = chr.charCodeAt(0);
+    for (let k = 0; k < text.length; k++) {
+      const ch = text.charCodeAt(k);
       if (ch > 0x7f) throw new Error('Letters: MOVSX char index above 0x7f not ported');
       const g = this.glyphs[ch];
-      this.letters.push({ g, ch, w: g.width, h: g.height, amp: K.ONE, xoff: 0, yoff: 0 });   // +0x24, +0x28, +0x2c
-      sum = f32(sum + g.width);
+      let adv = g.width;
+      if (rm && ch !== 0x20) {
+        const next = text.charCodeAt(k + 1);
+        adv = f32(g.width * 5 / 6 + GAP + (next && next !== 0x20 ? kern(ch, next) : 0));
+      }
+      this.letters.push({ g, ch, w: g.width, h: g.height, amp: K.ONE, xoff: 0, yoff: 0, adv });   // +0x24, +0x28, +0x2c
+      sum = f32(sum + adv);
     }
+    if (rm && this.letters.length && this.letters.at(-1).ch !== 0x20) sum = f32(sum - GAP);   // centre the ink, not the trailing gap
     let run = sum * K.CENTRE;                               // stays on the stack (FST, not FSTP)
     for (const L of this.letters) {
       L.xoff = f32(run);                                    // +0xc
       L.yoff = f32(L.h * K.CENTRE);                         // +0x10
-      run = run + L.w;
+      run = run + L.adv;
     }
     this.alpha = 0xff;                                      // +0x14 (+0x18 = 0.1, +0x1c = 0: unread here)
     const type = M.i32(param + 4);
