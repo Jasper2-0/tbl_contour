@@ -13,6 +13,12 @@ import { exitPlayUs } from './engine/mp3end.js';
 import './effects/index.js';
 
 const canvas = document.getElementById('screen');
+// A lost WebGL context draws nothing and throws nothing: say so (Safari drops contexts under GPU
+// memory pressure; the remaster holds a large framebuffer and its 2048² textures).
+canvas.addEventListener('webglcontextlost', (e) => {
+  console.error('[contour] WebGL context lost', e);
+  const st = document.getElementById('status'); if (st) st.textContent = 'the WebGL context was lost (GPU memory?) — reload, or try ?original';
+});
 const status = document.getElementById('status');
 const startEl = document.getElementById('start');
 const inspect = new URLSearchParams(location.search).has('inspect');
@@ -143,7 +149,7 @@ async function boot() {
   // the title background is the demo itself: the "THE BLACK LOTUS" title at 8 s
   progress(0.98, 'drawing…');
   await new Promise((r) => setTimeout(r, 0));
-  try { replay(gridTo(8)); } catch (e) { console.warn('title frame:', e); }
+  try { replay(gridTo(8)); } catch (e) { console.error('[contour title frame]', e); status.textContent = `title frame error: ${e?.message ?? e}`; }
   progress(1, 'play');
   document.body.classList.remove('loading');
   startEl.disabled = false;
@@ -160,8 +166,15 @@ async function boot() {
     if (audio.state !== 'running') await audio.resume().catch(() => {});
     status.textContent = audio.state === 'running' ? '' : 'no sound: the browser did not allow audio to start (click play again)';
     src?.stop(); src = audio.createBufferSource(); src.buffer = music; src.connect(audio.destination);
-    const t0 = audio.currentTime + 0.05 + (audio.outputLatency || audio.baseLatency || 0);
-    src.start(t0 - (audio.outputLatency || audio.baseLatency || 0));
+    // SAFARI (26.6, measured over WebDriver 2026-12-01): on a FRESH context, currentTime read after
+    // resume() in the click reported 121875.8 s — and kept advancing smoothly from there for a while
+    // (so no continuity test catches it) before the context's real clock took over from ~0. The
+    // music, scheduled in that "past", starts at once; a show clock anchored there stayed at 0 for
+    // good: the music played over a frozen picture. The anchor is taken as usual; seconds() below
+    // re-anchors it when the running clock is absurdly far from it.
+    const lat = audio.outputLatency || audio.baseLatency || 0;
+    let t0 = audio.currentTime + 0.05 + lat;
+    src.start(t0 - lat);
     const show = newShow(); show.quitUs = quitUs;
     document.body.classList.remove('ended'); document.body.classList.add('playing');
     cancelAnimationFrame(raf);
@@ -181,12 +194,21 @@ async function boot() {
         status.textContent = `no sound: the audio clock is not running, timing from the wall clock [state ${audio.state}, ${audio.sampleRate} Hz, currentTime ${a.toFixed(3)} s, base latency ${(audio.baseLatency ?? 0).toFixed(3)} s, output latency ${(audio.outputLatency ?? 0).toFixed(3)} s, sinkId '${audio.sinkId ?? '-'}']`;
         console.warn('[contour audio]', status.textContent);
       }
+      // an anchor absurdly far from the running clock (Safari's, above) is re-anchored to it: the
+      // music started at once when the bogus schedule time passed, so "now" is its start
+      if (!wall && moved && Math.abs(a - t0) > 600) { t0 = a; console.warn('[contour audio] re-anchored the show clock'); }
       shown = Math.max(shown, wall ? wallBase + (now - wallFrom) / 1000 : a - t0);
       return shown;
     };
-    window.__contour = { show, seconds, audio, source: src, music, clock: () => ({ wall, moved }) };
+    window.__contour = { show, seconds, audio, source: src, music, clock: () => ({ wall, moved, t0, shown, ticks }) };
+    // An exception in a frame must not end the loop in silence (the music would play on over a
+    // frozen picture): the first one is put on screen and in the console, and the loop goes on.
+    let reported = false;
+    let ticks = 0;
     const tick = () => {
-      show.step(Math.round(seconds() * 1e6));
+      ticks++;
+      try { show.step(Math.round(seconds() * 1e6)); }
+      catch (e) { if (!reported) { reported = true; console.error('[contour frame]', e); status.textContent = `frame error: ${e?.message ?? e}`; } }
       if (show.quit) { stop(); return; }
       raf = requestAnimationFrame(tick);
     };
