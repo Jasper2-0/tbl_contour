@@ -119,7 +119,10 @@ export class Letters {
     for (let row = 0, n = 0; row < 0x1e; row += 6) for (let c = row; c < row + 5; c++) { this.idx.set([c, c + 1, c + 6, c + 1, c + 7, c + 6], n); n += 6; }
     // image [1] (0x41cf67) / [2] (0x41d03b) bracket reading its width/height ([esp+0x10], [esp+0x14])
     const w = img.width, h = img.height, wf = f32(w);
-    const tex = img;                                        // +0x3c: DISPLAY [7] (the image's texture)
+    // +0x3c: DISPLAY [7] (the image's texture). REMASTER: the 4x font sheet as the texture only —
+    // every metric (glyph rects, widths, UVs, the kerning) still comes from the 512x128 original,
+    // whose coordinates the glyph table is in; the UVs are fractions, so they hold at 2048x512.
+    const tex = show.remasterImage('letters/abc.jpg') ?? img;
     this.glyphs = new Array(256);                           // +0x84
     for (let c = 0; c < 256; c++) {
       const r = GLYPH_TABLE + 16 * c;

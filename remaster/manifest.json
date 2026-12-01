@@ -53,6 +53,18 @@
     "sha256": "f9162808661d98de42f3b9e018077fe8063440f196fdcec93692c733d356f405"
    }
   },
+  "letters/abc.jpg": {
+   "width": 2048,
+   "height": 512,
+   "source": {
+    "file": "abc-4x.png",
+    "sha256": "c65c1d7f7ac54a16db5437cb2f675feb64da4080c1b96c25d316fea8f778450c"
+   },
+   "color": {
+    "file": "abc-4x.jpg",
+    "sha256": "c8809989bc3a91bbd1586ea2052a45c1457cfdfbeeb97f1a9c7b9b03d4c7f9e2"
+   }
+  },
   "credits/credbk-1-image.jpg": {
    "width": 2048,
    "height": 2048,
