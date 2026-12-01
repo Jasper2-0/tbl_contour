@@ -54,7 +54,8 @@ class Credit5 {
   constructor(show, param, ev) {
     this.show = show; this.ev = ev;
     this.layer = show.newLayer(this);
-    this.image = show.assets.imageWithAlpha('c:\\todemo\\data\\credits\\cred-thumb.jpg', 'c:\\todemo\\data\\credits\\cred-thumbalpha.jpg');   // +0x15c (0x408e80)
+    this.image = show.remasterImage('credits/cred-thumb.jpg')       // REMASTER: the 4x up-rez (same UVs)
+      ?? show.assets.imageWithAlpha('c:\\todemo\\data\\credits\\cred-thumb.jpg', 'c:\\todemo\\data\\credits\\cred-thumbalpha.jpg');   // +0x15c (0x408e80)
     this.texture = this.image;                  // +0x158 DISPLAY [7]
     this.verts = new Verts(12);                 // +0x14 .. +0x133
     this.idx = new Uint16Array(18);             // +0x134 .. +0x157
@@ -120,8 +121,9 @@ class Credit4 {
     this.show = show; this.ev = ev;
     this.period = M.f32(param);                                                         // +0x90
     this.layer = show.newLayer(this);
-    this.bottom = show.assets.image('c:\\todemo\\data\\credits\\credroto-bottom.jpg');  // +0x88 → texture +0x80
-    this.top = show.assets.image('c:\\todemo\\data\\credits\\credroto-top.jpg');        // +0x8c → texture +0x84
+    // REMASTER: the 4x up-rezzes (same UVs) when the page has them
+    this.bottom = show.remasterImage('credits/credroto-bottom.jpg') ?? show.assets.image('c:\\todemo\\data\\credits\\credroto-bottom.jpg');  // +0x88 → texture +0x80
+    this.top = show.remasterImage('credits/credroto-top.jpg') ?? show.assets.image('c:\\todemo\\data\\credits\\credroto-top.jpg');        // +0x8c → texture +0x84
     this.verts = new Verts(4); this.idx = new Uint16Array(6);                          // +0x14, +0x74
   }
   onMessage(msg, arg) {
@@ -235,7 +237,10 @@ class Credit1 extends BallyGrid {
     this.n88 = 10; this.n8c = 10;
     this.z98 = bf(0x42340000); this.w90 = bf(0x42200000); this.h94 = bf(0x422c0000);
     this.images = [];                   // +0x9c..+0xac; textures +0xc4..
-    for (let k = 1; k <= this.count; k++) this.images.push(this.show.assets.imageWithAlpha(`c:\\todemo\\data\\Credits\\credbk-${k}-image.jpg`, `c:\\todemo\\data\\Credits\\credbk-${k}-alpha.jpg`));
+    for (let k = 1; k <= this.count; k++) {
+      this.images.push(this.show.remasterImage(`credits/credbk-${k}-image.jpg`)   // REMASTER: the 4x up-rez (same UVs)
+        ?? this.show.assets.imageWithAlpha(`c:\\todemo\\data\\Credits\\credbk-${k}-image.jpg`, `c:\\todemo\\data\\Credits\\credbk-${k}-alpha.jpg`));
+    }
   }
   /** [7] 0x41a2f0 */
   update() {
@@ -319,11 +324,15 @@ class Credit3 {
     this.show = show; this.ev = ev; this.param = param;            // +0x90
     this.z = 0x42200000;                                            // +0x88 (bits)
     let shared = TEKST.get(show);
-    if (!shared) { shared = show.assets.image('c:\\todemo\\data\\credits\\credits-tekst.jpg'); TEKST.set(show, shared); }   // DAT_0045d9b0
+    if (!shared) { shared = show.remasterImage('credits/credits-tekst.jpg') ?? show.assets.image('c:\\todemo\\data\\credits\\credits-tekst.jpg'); TEKST.set(show, shared); }   // DAT_0045d9b0
     this.src = shared;
+    // REMASTER: the 4x sheet (2048x1024) is cut into a 4x private image; S = 1 for the port.
+    this.S = this.src.width / 512;
     // +0x84: a new IMAGE (vtable 0x43262c) sized 256×128 (0x40e0d0: w·h·4 bytes from SYSTEM's
     // allocator), then locked for writing (mode 2) and cleared to zero (0x41ab5b..0x41ab79).
-    this.image = new Image(`credit3#${ev.slotKey}`, { width: 0x100, height: 0x80, bgra: new Uint8Array(0x100 * 0x80 * 4) });
+    this.image = this.S === 1
+      ? new Image(`credit3#${ev.slotKey}`, { width: 0x100, height: 0x80, bgra: new Uint8Array(0x100 * 0x80 * 4) })
+      : new Image(`credit3#${ev.slotKey}`, { width: 0x100 * this.S, height: 0x80 * this.S, bgra: new Uint8Array(0x100 * 0x80 * 4 * this.S * this.S), id: `remaster:credit3#${ev.slotKey}` });
     this.texture = this.image;                                     // +0x80 DISPLAY [7]
     this.timer = new Timer(show);                                  // +0x10, at construction (WinMain's pass)
     this.layer = show.newLayer(this);
@@ -337,6 +346,7 @@ class Credit3 {
   /** 0x41bbc0 (src, dst, k64, rect): dst [0](256,128) (same size: nothing), the rect copied into the
    *  centre of dst (0x41bc40, plain dword copy), then the smear 0x41c0c0 over dst. */
   blit(r, k) {
+    if (this.S !== 1) return this.blitRemaster(r, k);
     const s = this.src.bgra, d = this.image.bgra, srcPitch = this.src.width * 4;
     const w = r[2] - r[0], h = r[3] - r[1];
     let dOff = (((0x80 - h) >> 1) << 10) + (((0x100 - w) << 1) & ~3);
@@ -346,6 +356,38 @@ class Credit3 {
     // The display re-uploads a dynamic IMAGE at every SetTexture: its upload (0x415890) locks it with
     // mode 1, which bumps the version (0x40e13f), and 0x416070 compares against the version cached
     // at creation. The port's Image re-hashes when its version moves.
+    this.image.touch();
+  }
+  /** REMASTER ONLY: blit() on the 4x sheet. The same rect (x S) into the same place of the S-times
+   *  larger image; the smear's per-pixel decay (1 − k/128, k the shifted weight) taken to the S-th root
+   *  so the streak keeps its length on screen, in floats (the MMX lanes' 8-bit steps would band at 4x). */
+  blitRemaster(r, k) {
+    const S = this.S, W = this.image.width, H = this.image.height, s = this.src.bgra, d = this.image.bgra, sp = this.src.width * 4;
+    const w = (r[2] - r[0]) * S, h = (r[3] - r[1]) * S;
+    const x0 = ((0x100 - (r[2] - r[0])) >> 1) * S, y0 = ((0x80 - (r[3] - r[1])) >> 1) * S;
+    for (let y = 0; y < h; y++) d.set(s.subarray((r[1] * S + y) * sp + r[0] * S * 4, (r[1] * S + y) * sp + (r[0] * S + w) * 4), ((y0 + y) * W + x0) * 4);
+    // NOTE no early-out at k = 0: the smear is also the card's fade — with a weight near 0 the running
+    // value never catches up and the rows are wiped to black (the original at k = 0 writes 0 everywhere).
+    const kk = (k & 0xffff) >>> 1, a = 1 - Math.pow(Math.max(0, 1 - kk / 128), 1 / S);
+    {
+      // only the card's rows: every other row is zeros (cleared at construction, never blitted), and
+      // the smear of a zero row is zeros; the original leaves h mod 3 rows unsmeared
+      const rows = Math.floor(H / 3) * 3;
+      for (let y = y0; y < Math.min(rows, y0 + h); y++) {
+        const row = y * W * 4, end = row + W * 4;
+        let b = 0, g = 0, r = 0, q = 0;                     // the four lanes in one pass each way
+        for (let o = row; o < end; o += 4) {
+          b += (d[o] - b) * a; g += (d[o + 1] - g) * a; r += (d[o + 2] - r) * a; q += (d[o + 3] - q) * a;
+          d[o] = b + 0.5; d[o + 1] = g + 0.5; d[o + 2] = r + 0.5; d[o + 3] = q + 0.5;
+        }
+        b = g = r = q = 0;
+        for (let o = end - 4; o >= row; o -= 4) {
+          b += (d[o] - b) * a; g += (d[o + 1] - g) * a; r += (d[o + 2] - r) * a; q += (d[o + 3] - q) * a;
+          d[o] = b + 0.5; d[o + 1] = g + 0.5; d[o + 2] = r + 0.5; d[o + 3] = q + 0.5;
+        }
+      }
+    }
+    this.image.dirtyRows = [y0, y0 + h];                     // the backend uploads only these rows
     this.image.touch();
   }
   /** 0x41acf0 */

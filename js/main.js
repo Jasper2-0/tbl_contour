@@ -5,6 +5,10 @@ import { Device3 } from './engine/d3d6.js';
 import { GLBackend } from './engine/backend-gl.js';
 import { Show } from './engine/show.js';
 import { Assets } from './engine/assets.js';
+import { Image } from './engine/image.js';
+import { ArseScene as TimArse } from './engine/arse.js';
+import { ArseScene as JaceArse } from './effects/jace.js';
+import { warmMappings } from './engine/uvmap.js';
 import { exitPlayUs } from './engine/mp3end.js';
 import './effects/index.js';
 
@@ -23,14 +27,14 @@ const progress = (p, text) => {
   barFill.style.width = `${(100 * shown).toFixed(1)}%`;
   startEl.textContent = text ?? `loading… ${Math.round(100 * shown)}%`;
 };
-async function fetchAll() {
-  const got = ASSETS.map(() => 0); const size = ASSETS.map(() => 0);
+async function fetchAll(urls = ASSETS) {
+  const got = urls.map(() => 0); const size = urls.map(() => 0);
   const show = () => {
     const total = size.reduce((a, b) => a + b, 0); const have = got.reduce((a, b) => a + b, 0);
     const known = size.every((n) => n > 0); const f = known ? Math.min(1, have / total) : 0;
     progress(0.95 * f, known ? undefined : `loading… ${(have / 1e6).toFixed(1)} MB`);
   };
-  return Promise.all(ASSETS.map(async (url, k) => {
+  return Promise.all(urls.map(async (url, k) => {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
     size[k] = Number(res.headers.get('content-length')) || 0;
@@ -76,6 +80,25 @@ backend.wineWrap = new URLSearchParams(location.search).has('wine');
 let assets = null;   // one Assets for every show: decoded files are shared
 const newShow = () => new Show({ dev: new Device3({ backend }), assets, remaster });
 
+/** The remaster's textures as A8R8G8B8 Images (bytes B, G, R, A), by FILEDAT name: the colour JPEG and
+ *  the optional alpha JPEG decoded by the browser (both opaque, so canvas readback is exact). */
+async function decodeRemasterTextures(manifest, bytes) {
+  const pixels = async (file) => {
+    const bmp = await createImageBitmap(new Blob([bytes.get(file)], { type: 'image/jpeg' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    const cv = new OffscreenCanvas(bmp.width, bmp.height), g = cv.getContext('2d', { willReadFrequently: true });
+    g.drawImage(bmp, 0, 0); bmp.close?.();
+    return g.getImageData(0, 0, cv.width, cv.height).data;
+  };
+  const out = new Map();
+  for (const [name, e] of Object.entries(manifest.textures)) {
+    const c = await pixels(e.color.file), a = e.alpha ? await pixels(e.alpha.file) : null;
+    const n = e.width * e.height, bgra = new Uint8Array(n * 4);
+    for (let i = 0; i < n; i++) { const o = i * 4; bgra[o] = c[o + 2]; bgra[o + 1] = c[o + 1]; bgra[o + 2] = c[o]; bgra[o + 3] = a ? a[o] : 255; }
+    out.set(name, new Image('remaster:' + name, { width: e.width, height: e.height, bgra, id: 'remaster:' + name }));
+  }
+  return out;
+}
+
 /** Steps a fresh show along `clocks` (playUs per frame, frame 1 first) without drawing, then draws
  *  the last one: the instant the clocks reach, as the original would have drawn it. */
 function replay(clocks, { firstPass = true } = {}) {
@@ -91,9 +114,25 @@ const gridTo = (seconds) => [0, ...Array.from({ length: Math.round(seconds * 1e6
 async function boot() {
   document.body.classList.add('loading', 'poster');
   progress(0);
-  const [pack, mp3] = await fetchAll();
+  // ?remaster: the replacement textures (web/remaster/manifest.json, work/tools/pack-remaster.mjs)
+  // load with the rest and count toward the bar; the port's page never requests them.
+  const rmManifest = remaster ? await fetch('./remaster/manifest.json').then((r) => (r.ok ? r.json() : null), () => null) : null;
+  const rmFiles = rmManifest ? Object.values(rmManifest.textures).flatMap((e) => [e.color.file, e.alpha?.file].filter(Boolean)) : [];
+  const [pack, mp3, ...rmBytes] = await fetchAll([...ASSETS, ...rmFiles.map((f) => './remaster/' + f)]);
+  if (rmManifest) {
+    progress(0.955, 'decoding textures…');
+    remaster.textures = await decodeRemasterTextures(rmManifest, new Map(rmFiles.map((f, k) => [f, rmBytes[k]])));
+    backend.preloadTextures(remaster.textures.values());   // uploaded now, not on the frame that first needs one
+  }
+
   const files = unpack(pack);
   assets = new Assets(files);
+  if (remaster) {
+    // the two ARSE scenes' mappings and PN up-rez, built now rather than on their first frame
+    progress(0.958, 'shaping…'); await new Promise((r) => setTimeout(r, 0));
+    const d = new TimArse(assets.bytes('c:\\todemo\\data\\scenes\\dildo.bin')), n = new JaceArse(assets.bytes('c:\\todemo\\data\\scenes\\neuron.bin'));
+    warmMappings([['scenes/dildo.bin', d.objects, d.dv], ['scenes/neuron.bin', n.objects, n.dv]]);
+  }
   progress(0.96, 'decoding music…');
   // decode on an OFFLINE context: it needs no user gesture. The context that plays is made inside the
   // click (browsers keep a context created before any gesture suspended, and then the page fell back

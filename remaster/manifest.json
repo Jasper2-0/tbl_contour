@@ -1,0 +1,137 @@
+{
+ "scale": 4,
+ "textures": {
+  "credits/credits-tekst.jpg": {
+   "width": 2048,
+   "height": 1024,
+   "source": {
+    "file": "credits-tekst-4x.png",
+    "sha256": "d60658948be1fa678c66395cba89c5d47e30068f4e4be388341ebc3fe7fc0407"
+   },
+   "color": {
+    "file": "credits-tekst-4x.jpg",
+    "sha256": "4acce7af271cf904fe5bd47f4178524df7cc1b9686dcb4860a464333112092fb"
+   }
+  },
+  "credits/cred-thumb.jpg": {
+   "width": 2048,
+   "height": 2048,
+   "source": {
+    "file": "cred-thumb-4x.png",
+    "sha256": "5f206450a60ac6eb6fc7890918f6de745f734d6582d79cec94cc3dc6c69c1fe8"
+   },
+   "color": {
+    "file": "cred-thumb-4x.jpg",
+    "sha256": "8bfc741e2ccd4270a1ece4ea00b58023929a7cd3935072889d500623bed8884c"
+   },
+   "alpha": {
+    "file": "cred-thumb-4x-alpha.jpg",
+    "sha256": "45fd4bb997ff445cfb22ecb21888ff44d9105bf03bbb7e7d2dd5c09f6514ac63"
+   }
+  },
+  "credits/credroto-bottom.jpg": {
+   "width": 1024,
+   "height": 1024,
+   "source": {
+    "file": "credroto-bottom-4x.png",
+    "sha256": "508d069552e1075e2f8e9f38c50feb8ccdbdb29b4a3974f1df7b26db34190473"
+   },
+   "color": {
+    "file": "credroto-bottom-4x.jpg",
+    "sha256": "faff73cf6d81720db4fe5ad9680448d9ba1be8f723aab3faf2f1f6e3f1bd752f"
+   }
+  },
+  "credits/credroto-top.jpg": {
+   "width": 1024,
+   "height": 1024,
+   "source": {
+    "file": "credroto-top-4x.png",
+    "sha256": "1502779ed058702fd6d7a46627ca654420cb4b7c8b8a143f52272299daa9a06f"
+   },
+   "color": {
+    "file": "credroto-top-4x.jpg",
+    "sha256": "f9162808661d98de42f3b9e018077fe8063440f196fdcec93692c733d356f405"
+   }
+  },
+  "credits/credbk-1-image.jpg": {
+   "width": 2048,
+   "height": 2048,
+   "source": {
+    "file": "credbk-1-4x.png",
+    "sha256": "ced5fabb38e8c4f6162372c3fddefe5aaa49308f14da503d7240e108c70ee678"
+   },
+   "color": {
+    "file": "credbk-1-4x.jpg",
+    "sha256": "b1a0101377d7c4900e08bb872391b17b9b60b8d501f2381b81bb2acb34153f94"
+   },
+   "alpha": {
+    "file": "credbk-1-4x-alpha.jpg",
+    "sha256": "ef15801ee279fa5d5b510d90ad3f50a8497599c903ce5670fc6a69ab30932599"
+   }
+  },
+  "credits/credbk-2-image.jpg": {
+   "width": 2048,
+   "height": 2048,
+   "source": {
+    "file": "credbk-2-4x.png",
+    "sha256": "813de02f0dd9b0df5e78aa3a5b6fb3d45a3a26f5bb6e5b838da099ca36296ca9"
+   },
+   "color": {
+    "file": "credbk-2-4x.jpg",
+    "sha256": "433e90bbed424d9af8222cb1163fc128ff9480769c1f26ee0b6722b4158613e5"
+   },
+   "alpha": {
+    "file": "credbk-2-4x-alpha.jpg",
+    "sha256": "31a69cc00a72c030baa0def9b2d23cfc7166790825bf23920c99108c44512313"
+   }
+  },
+  "credits/credbk-3-image.jpg": {
+   "width": 2048,
+   "height": 2048,
+   "source": {
+    "file": "credbk-3-4x.png",
+    "sha256": "0a5112740853f80e94ecd2b25d3d7a79b6c0a838ed82ba10eed2373b567371f0"
+   },
+   "color": {
+    "file": "credbk-3-4x.jpg",
+    "sha256": "15ca60e61c8b6be14c0a688fc72dfb5db45ae2b4afc16bb740fb6817c009ea3f"
+   },
+   "alpha": {
+    "file": "credbk-3-4x-alpha.jpg",
+    "sha256": "e65b3d5d27de07f3340e5addc90788d0fb1481f08ece1ed1b9dfe4296082e9e6"
+   }
+  },
+  "credits/credbk-4-image.jpg": {
+   "width": 2048,
+   "height": 2048,
+   "source": {
+    "file": "credbk-4-4x.png",
+    "sha256": "484ff6af1ca7f64f86a783215fd662d3d982be142d6d01caebcd731a05db9dec"
+   },
+   "color": {
+    "file": "credbk-4-4x.jpg",
+    "sha256": "3053be01f2a9686aabc5e5ffdc91cc79298170e584a18051e0943c13a72f14ab"
+   },
+   "alpha": {
+    "file": "credbk-4-4x-alpha.jpg",
+    "sha256": "16b95c4ab64e2a59efba9637caa507fbe9916505164f0efc36396ae3522ad37e"
+   }
+  },
+  "credits/credbk-5-image.jpg": {
+   "width": 2048,
+   "height": 2048,
+   "source": {
+    "file": "credbk-5-4x.png",
+    "sha256": "4b177078fd047942364d20b0e9f573f50109e782de6b23a1514544c36c8fa3fe"
+   },
+   "color": {
+    "file": "credbk-5-4x.jpg",
+    "sha256": "021ebd82046ba642046531fe154f8994c722ff7920d6cc233ae6595c74b882e6"
+   },
+   "alpha": {
+    "file": "credbk-5-4x-alpha.jpg",
+    "sha256": "44026f17f818db83b5169f3e1474ee6dab5d755d501cb1ed8eea01eda27e4123"
+   }
+  }
+ }
+}

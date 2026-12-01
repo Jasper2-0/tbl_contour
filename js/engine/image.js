@@ -23,13 +23,16 @@ export function fnv1a64(bytes) {
 }
 
 export class Image {
-  constructor(path, { width = 0, height = 0, bgra = null } = {}) {
-    this.path = path; this.width = width; this.height = height; this.bgra = bgra; this.version = 0;
+  /** id (REMASTER ONLY): a fixed identity instead of the content hash — the remaster's 4x textures
+   *  are megabytes, and hashing one per upload (credit3 re-uploads every frame) costs frames. */
+  constructor(path, { width = 0, height = 0, bgra = null, id = null } = {}) {
+    this.path = path; this.width = width; this.height = height; this.bgra = bgra; this.version = 0; this.id = id;
     this._hash = null; this._hashVersion = -1;
   }
   /** The texture made of this image: itself, with a hash for identity. */
   texture() { return this; }
   get hash() {
+    if (this.id) return `${this.id}#${this.version}`;
     if (!this.bgra) return this.path;
     if (this._hashVersion !== this.version) { this._hash = fnv1a64(this.bgra); this._hashVersion = this.version; }
     return this._hash;

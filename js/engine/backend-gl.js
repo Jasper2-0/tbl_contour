@@ -105,6 +105,7 @@ export class GLBackend {
    *  Letters effect makes new textures as it writes; the oldest are dropped. */
   SetTexture(stage, img) {
     if (!img) { this.d.SetTexture(stage, null); return; }
+    if (img.id) return this._setIdTexture(stage, img);
     const key = img.hash;
     let t = this.textures.get(key);
     if (!t) {
@@ -114,6 +115,38 @@ export class GLBackend {
       this.textures.set(key, t);
       if (this.textures.size > 96) { const [k0, t0] = this.textures.entries().next().value; this.textures.delete(k0); this.d.destroyTexture(t0); }
     } else { this.textures.delete(key); this.textures.set(key, t); }   // most recently used last
+    this.d.SetTexture(stage, t);
+  }
+  /** REMASTER ONLY: an image with a fixed identity (engine/image.js `id`: the 4x textures, credit3's 4x
+   *  card) keeps ONE GL texture, re-uploaded in place when its version moves — a content-keyed cache
+   *  would make (and later drop) a new multi-megabyte texture on every frame a dynamic image changes. */
+  /** Upload the remaster's textures now (page load), not on the frame that first uses them. */
+  preloadTextures(images) { for (const img of images) { this._setIdTexture(0, img); } this.d.SetTexture(0, null); }
+  _setIdTexture(stage, img) {
+    this.idTextures ??= new Map();
+    // a dynamic image (credit3's card, re-written every frame) alternates between two GL textures, so
+    // an upload never waits for the GPU to finish the previous frame's draw from the same texture
+    const slot = img.dirtyRows ? img.version & 1 : 0, key = img.id + '/' + slot;
+    let t = this.idTextures.get(key);
+    if (!t || t.version !== img.version) {
+      // img.dirtyRows = [y0, y1) (set by the writer): only those rows changed since the last upload
+      // the other slot is two versions old: only a full upload is safe there
+      const W = img.width, b = img.bgra, rows = t && img.dirtyRows && t.version === img.version - 2 ? img.dirtyRows : [0, img.height];
+      const n = W * (rows[1] - rows[0]), base = rows[0] * W * 4;
+      let rgba = this.idScratch;
+      if (!rgba || rgba.length < n * 4) rgba = this.idScratch = new Uint8Array(n * 4);
+      const out = rgba.subarray(0, n * 4);
+      for (let o = 0; o < n * 4; o += 4) { out[o] = b[base + o + 2]; out[o + 1] = b[base + o + 1]; out[o + 2] = b[base + o]; out[o + 3] = b[base + o + 3]; }
+      if (!t) { t = this.d.createTexture(out, W, img.height); this.idTextures.set(key, t); }
+      else {
+        const gl = this.gl;
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t.tex);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, rows[0], W, rows[1] - rows[0], gl.RGBA, gl.UNSIGNED_BYTE, out);
+        gl.bindTexture(gl.TEXTURE_2D, null); this.d._invalidateTexBinding();
+      }
+      t.version = img.version;
+    }
     this.d.SetTexture(stage, t);
   }
   /** 24/28-byte TEX1 vertices → the shim's 32/36-byte TEX2 layout. */
@@ -293,8 +326,29 @@ void main() {
     const wvp = d._wvp.m;
     gl.useProgram(P.p); gl.bindVertexArray(P.vao);
     const bytes = buf instanceof ArrayBuffer ? new Uint8Array(buf, 0, nv * 24) : new Uint8Array(buf.buffer, buf.byteOffset, nv * 24);
-    gl.bindBuffer(gl.ARRAY_BUFFER, P.vbo); gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.STREAM_DRAW);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx.subarray(0, ni), gl.STREAM_DRAW);
+    let indexType = gl.UNSIGNED_SHORT;
+    if (m.mesh) {
+      // the up-rezzed mesh (engine/subdivide.js): its own positions and 32-bit indices, uploaded once;
+      // the diffuse is the draw's (every vertex of these draws carries the same colour), given as a
+      // constant attribute — a fade changes it every frame, and per-vertex it meant re-uploading the mesh
+      const M = m.mesh, colour = new Uint32Array(bytes.buffer, bytes.byteOffset, 4)[3];
+      if (!M.gl) {
+        M.gl = { vbo: gl.createBuffer(), ibo: gl.createBuffer() };
+        gl.bindBuffer(gl.ARRAY_BUFFER, M.gl.vbo); gl.bufferData(gl.ARRAY_BUFFER, M.pos, gl.STATIC_DRAW);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, M.gl.ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, M.idx, gl.STATIC_DRAW);
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, M.gl.vbo);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+      gl.disableVertexAttribArray(1);   // D3DCOLOR bytes B, G, R, A, as the attribute would read them
+      gl.vertexAttrib4f(1, (colour & 0xff) / 255, ((colour >>> 8) & 0xff) / 255, ((colour >>> 16) & 0xff) / 255, (colour >>> 24) / 255);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, M.gl.ibo);
+      ni = M.idx.length; indexType = gl.UNSIGNED_INT;
+    } else {
+      gl.bindBuffer(gl.ARRAY_BUFFER, P.vbo); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0); gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 24, 12);
+      gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.STREAM_DRAW);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, P.ibo);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx.subarray(0, ni), gl.STREAM_DRAW);
+    }
     const U = P.U;
     gl.uniformMatrix4fv(U.uWVP, false, wvp); gl.uniform1i(U.uTex0, 0);
     gl.uniform1i(U.uMode, m.mode); gl.uniform1i(U.uAx, m.axis); gl.uniform1f(U.uFlip, m.flip); gl.uniform1f(U.uDmax, m.dmax);
@@ -308,7 +362,7 @@ void main() {
       gl.samplerParameteri(this.mapSampler, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.samplerParameteri(this.mapSampler, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     }
     gl.bindSampler(0, this.mapSampler);
-    gl.drawElements(gl.TRIANGLES, ni, gl.UNSIGNED_SHORT, 0);
+    gl.drawElements(gl.TRIANGLES, ni, indexType, 0);
     // hand GL back to the shim: its program and VAO, and its binding caches invalidated
     gl.useProgram(d.prog); gl.bindVertexArray(d.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, d.vbo); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, d.ibo);

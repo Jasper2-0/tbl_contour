@@ -12,6 +12,7 @@
 // for the render thread's drain. Direct sends (MSGSYS 0x40a150/0x40a0f0) are synchronous: the
 // display's per-layer 0x1001 (0x417820) is one.
 // EVIDENCE: contour.show [PROVEN]
+import { norm } from './assets.js';
 import { TIMELINE } from '../timeline-data.js';
 import { M } from './mem.js';
 import { f32, srand } from './crt.js';
@@ -30,6 +31,9 @@ export class Timer {
 }
 
 export class Show {
+  /** REMASTER ONLY: the replacement texture for FILEDAT file `name` (web/remaster/, made by
+   *  work/tools/pack-remaster.mjs from coat / Solar's 4x up-rezzes), or null. The port never has one. */
+  remasterImage(name) { return this.remaster?.textures?.get(norm(name)) ?? null; }
   /** dev: a Device3 (engine/d3d6.js); assets: engine/assets.js Assets (FILEDAT files, images). */
   /** remaster: null for the verified port (everything the gates check), or the ?remaster page's set of
    *  corrections — effects consult it ONLY to depart from the original on purpose (work/re/REMASTER.md). */

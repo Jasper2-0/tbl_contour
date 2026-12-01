@@ -10,7 +10,7 @@ import { decodeJpeg } from './jpeg.js';
 import { Image } from './image.js';
 
 export const PREFIX = 'c:\\todemo\\data\\';
-const norm = (name) => name.toLowerCase().replace(/^c:\\todemo\\data\\/, '').replace(/\\/g, '/');
+export const norm = (name) => name.toLowerCase().replace(/^c:\\todemo\\data\\/, '').replace(/\\/g, '/');
 
 export class Assets {
   /** files: Map of FILEDAT-relative name ("credits/credbk-1-image.jpg") → Uint8Array */
