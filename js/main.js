@@ -83,6 +83,8 @@ const backend = new GLBackend(canvas, { remaster });
 }
 // ?wine: draw as the oracle's Wine does (no texture wrapping): for frames-vs-oracle only.
 backend.wineWrap = new URLSearchParams(location.search).has('wine');
+// ?cpusmear: credit3's remaster smear on the CPU (its fallback), to compare against the GPU path.
+backend.smearOff = params.has('cpusmear');
 let assets = null;   // one Assets for every show: decoded files are shared
 const newShow = () => new Show({ dev: new Device3({ backend }), assets, remaster });
 

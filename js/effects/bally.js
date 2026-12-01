@@ -365,6 +365,12 @@ class Credit3 {
     const S = this.S, W = this.image.width, H = this.image.height, s = this.src.bgra, d = this.image.bgra, sp = this.src.width * 4;
     const w = (r[2] - r[0]) * S, h = (r[3] - r[1]) * S;
     const x0 = ((0x100 - (r[2] - r[0])) >> 1) * S, y0 = ((0x80 - (r[3] - r[1])) >> 1) * S;
+    const kk0 = (k & 0xffff) >>> 1, a0 = 1 - Math.pow(Math.max(0, 1 - kk0 / 128), 1 / S);
+    // the GPU does the paste and the smear when it can (backend-gl.js smearCard): the 4x smear on the
+    // CPU cost 3-4 ms a frame through all of the credits; the CPU path below is the fallback (no
+    // backend: the tooling's un-drawn replay steps; or no float render targets)
+    const be = this.ctx?.dev?.backend;
+    if (be?.smearCard && be.smearCard(this.image, this.src, r[0] * S, r[1] * S, w, Math.min(h, Math.floor(H / 3) * 3 - y0), x0, y0, a0)) return;
     for (let y = 0; y < h; y++) d.set(s.subarray((r[1] * S + y) * sp + r[0] * S * 4, (r[1] * S + y) * sp + (r[0] * S + w) * 4), ((y0 + y) * W + x0) * 4);
     // NOTE no early-out at k = 0: the smear is also the card's fade — with a weight near 0 the running
     // value never catches up and the rows are wiped to black (the original at k = 0 writes 0 everywhere).

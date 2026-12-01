@@ -121,8 +121,13 @@ export class GLBackend {
    *  card) keeps ONE GL texture, re-uploaded in place when its version moves — a content-keyed cache
    *  would make (and later drop) a new multi-megabyte texture on every frame a dynamic image changes. */
   /** Upload the remaster's textures now (page load), not on the frame that first uses them. */
-  preloadTextures(images) { for (const img of images) { this._setIdTexture(0, img); } this.d.SetTexture(0, null); }
+  preloadTextures(images) { for (const img of images) this._idTex(img); this.d._invalidateTexBinding(); }
   _setIdTexture(stage, img) {
+    const card = this.gpuCards?.get(img);
+    if (card) { this.d.SetTexture(stage, card.out); return; }   // credit3's card, smeared on the GPU (smearCard)
+    this.d.SetTexture(stage, this._idTex(img));
+  }
+  _idTex(img) {
     this.idTextures ??= new Map();
     // a dynamic image (credit3's card, re-written every frame) alternates between two GL textures, so
     // an upload never waits for the GPU to finish the previous frame's draw from the same texture
@@ -147,7 +152,106 @@ export class GLBackend {
       }
       t.version = img.version;
     }
-    this.d.SetTexture(stage, t);
+    return t;
+  }
+
+  /** REMASTER ONLY: credit3's smear (effects/bally.js blitRemaster) on the GPU. The card image `card`
+   *  (W x H) keeps its state in a float texture; per call: the rect (sx, sy, w, h) of `sheet` is pasted
+   *  at (x0, y0), then every row in [y0, y0 + h) is smeared — acc += (pixel − acc)·a left to right,
+   *  then right to left, each from acc = 0 — and the result converted to the RGBA8 texture the card's
+   *  quad samples. The recurrence y_i = r·y_{i−1} + a·b_i (r = 1 − a) is a linear scan, evaluated in
+   *  log2(W) passes per direction (Hillis–Steele): v'_i = v_i + r^min(i+1, o)·v_{i−o}. Exactly the
+   *  CPU recurrence, in float instead of rounding to bytes each step. Returns false when float render
+   *  targets are unavailable (the caller smears on the CPU). */
+  smearCard(card, sheet, sx, sy, w, h, x0, y0, a) {
+    const gl = this.gl, d = this.d;
+    if (this.smearOff) return false;
+    if (!this.smear) {
+      if (!gl.getExtension('EXT_color_buffer_float')) { this.smearOff = true; return false; }
+      const sh = (t, src) => { const x = gl.createShader(t); gl.shaderSource(x, src); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error('smear: ' + gl.getShaderInfoLog(x)); return x; };
+      const vs = `#version 300 es
+in vec2 aP; void main() { gl_Position = vec4(aP, 0.0, 1.0); }`;
+      const mk = (fs) => { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.bindAttribLocation(p, 0, 'aP'); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('smear: ' + gl.getProgramInfoLog(p)); return p; };
+      const paste = mk(`#version 300 es
+precision highp float; uniform highp sampler2D uSheet; uniform ivec2 uOff; out vec4 o;
+void main() { o = texelFetch(uSheet, ivec2(gl_FragCoord.xy) + uOff, 0) * 255.0; }`);
+      const scan = mk(`#version 300 es
+precision highp float; uniform highp sampler2D uSrc; uniform int uO, uDir, uW; uniform float uR, uS; out vec4 o;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy); int i = p.x;
+  vec4 v = texelFetch(uSrc, p, 0);
+  int j = i - uDir * uO;                                   // the element o back along the scan
+  int cover = uDir > 0 ? min(i + 1, uO) : min(uW - i, uO);  // how many elements v_i already sums
+  vec4 add = (j >= 0 && j < uW) ? texelFetch(uSrc, ivec2(j, p.y), 0) * pow(uR, float(cover)) : vec4(0.0);
+  o = uS * (v + add);
+}`);
+      const out = mk(`#version 300 es
+precision highp float; uniform highp sampler2D uSrc; out vec4 o;
+void main() { o = clamp(texelFetch(uSrc, ivec2(gl_FragCoord.xy), 0) / 255.0, 0.0, 1.0); }`);
+      const vao = gl.createVertexArray(), vbo = gl.createBuffer();
+      gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      gl.bindVertexArray(null);
+      const U = (p, n) => gl.getUniformLocation(p, n);
+      // a NEAREST sampler for unit 0: the shim keeps filtering in sampler objects and leaves each
+      // texture's own MIN_FILTER at the mipmapped default, so sampled bare (no levels) a texture is
+      // incomplete and texelFetch reads zeros
+      const smp = gl.createSampler();
+      gl.samplerParameteri(smp, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.samplerParameteri(smp, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      this.smear = { paste, scan, out, vao, smp, fb: gl.createFramebuffer(),
+        u: { pSheet: U(paste, 'uSheet'), pOff: U(paste, 'uOff'), sSrc: U(scan, 'uSrc'), sO: U(scan, 'uO'), sDir: U(scan, 'uDir'), sW: U(scan, 'uW'), sR: U(scan, 'uR'), sS: U(scan, 'uS'), oSrc: U(out, 'uSrc') } };
+      this.gpuCards = new WeakMap();
+    }
+    const G = this.smear, W = card.width, H = card.height;
+    // GL state this borrows (restored at the end)
+    const prev = { fb: gl.getParameter(gl.FRAMEBUFFER_BINDING), vp: gl.getParameter(gl.VIEWPORT), blend: gl.isEnabled(gl.BLEND), depth: gl.isEnabled(gl.DEPTH_TEST), cull: gl.isEnabled(gl.CULL_FACE), scissor: gl.isEnabled(gl.SCISSOR_TEST), mask: gl.getParameter(gl.DEPTH_WRITEMASK) };
+    let st = this.gpuCards.get(card);
+    if (!st) {
+      const tex = () => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, W, H); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); return t; };
+      st = { t: [tex(), tex()], cur: 0, out: d.createTexture(null, W, H) };
+      // start from the card's CPU state (zeros, or what un-drawn replay steps accumulated): BGRA bytes -> RGBA floats 0..255
+      const f = new Float32Array(W * H * 4), b = card.bgra;
+      for (let i = 0; i < W * H * 4; i += 4) { f[i] = b[i + 2]; f[i + 1] = b[i + 1]; f[i + 2] = b[i]; f[i + 3] = b[i + 3]; }
+      gl.bindTexture(gl.TEXTURE_2D, st.t[0]); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RGBA, gl.FLOAT, f);
+      gl.bindTexture(gl.TEXTURE_2D, null); d._invalidateTexBinding();
+      this.gpuCards.set(card, st);
+    }
+    const sheetTex = this._idTex(sheet).tex;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, G.fb); gl.bindVertexArray(G.vao);
+    gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.SCISSOR_TEST); gl.depthMask(false);
+    gl.activeTexture(gl.TEXTURE0); gl.bindSampler(0, G.smp);
+    const target = (t) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    // 1. paste the rect into the current state, in place
+    target(st.t[st.cur]); gl.viewport(x0, y0, w, h);
+    gl.useProgram(G.paste); gl.bindTexture(gl.TEXTURE_2D, sheetTex); gl.uniform1i(G.u.pSheet, 0); gl.uniform2i(G.u.pOff, sx - x0, sy - y0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    // 2. the scans over the card's rows, ping-ponging the two float textures
+    gl.useProgram(G.scan); gl.uniform1i(G.u.sSrc, 0); gl.uniform1i(G.u.sW, W); gl.uniform1f(G.u.sR, 1 - a);
+    gl.viewport(0, y0, W, h);
+    for (const dir of [1, -1]) {
+      let first = true;
+      for (let o = 1; o < W; o *= 2) {
+        const src = st.t[st.cur], dst = st.t[1 - st.cur];
+        target(dst); gl.bindTexture(gl.TEXTURE_2D, src);
+        gl.uniform1i(G.u.sO, o); gl.uniform1i(G.u.sDir, dir); gl.uniform1f(G.u.sS, first ? a : 1);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        st.cur = 1 - st.cur; first = false;
+      }
+    }
+    // 3. the state, as the RGBA8 texture the card's quad samples
+    target(st.out.tex); gl.viewport(0, y0, W, h);
+    gl.useProgram(G.out); gl.bindTexture(gl.TEXTURE_2D, st.t[st.cur]); gl.uniform1i(G.u.oSrc, 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    // hand GL back
+    target(null); gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, prev.fb); gl.viewport(prev.vp[0], prev.vp[1], prev.vp[2], prev.vp[3]);
+    (prev.blend ? gl.enable : gl.disable).call(gl, gl.BLEND); (prev.depth ? gl.enable : gl.disable).call(gl, gl.DEPTH_TEST);
+    (prev.cull ? gl.enable : gl.disable).call(gl, gl.CULL_FACE); (prev.scissor ? gl.enable : gl.disable).call(gl, gl.SCISSOR_TEST); gl.depthMask(prev.mask);
+    gl.useProgram(d.prog); gl.bindVertexArray(d.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, d.vbo); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, d.ibo);
+    d._boundFVF = -1; d._matDirty = true; d._activeUnit = 0; d._boundTexGL[0] = null; d._boundSamplerGL[0] = null;
+    return true;
   }
   /** 24/28-byte TEX1 vertices → the shim's 32/36-byte TEX2 layout. */
   _repack(fvf, buf, n) {

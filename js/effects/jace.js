@@ -479,6 +479,22 @@ export class LineFx extends JaceEffect {
     if (!this.count) return;
     c.setMode(5, this.blend); c.setMode(1, this.cull); c.setZ(bitsF(0x3c23d70a));   // pushed at 0x41fbec
     const f = this.verts.f, u = this.verts.u;
+    if (this.show.remaster) {
+      // REMASTER: the same triangles, in the same order and state, as ONE draw. The original issues
+      // one DrawPrimitive per triangle (0x41fbb0 → slot 7) — up to 276 per ring, thousands a frame
+      // when the rings spawn (~102 s), which is where phones stuttered. Additive blending: the
+      // picture is the same. Vertices as slot 7 (0x4185b0) writes them: x·sx + ox, y·sy + oy, z, rhw 1.
+      const N = this.fpl * this.count * 3;
+      if (!this.batch || this.batch.n < N) { const b = new ArrayBuffer(N * 28); this.batch = { b, n: N, f: new Float32Array(b), u: new Uint32Array(b) }; }
+      const B = this.batch, z = c.z;
+      for (let i = 0; i < N; i++) {
+        const v = this.idx[i], o = i * 7;
+        B.f[o] = f32(f[v * 6] * c.sx + c.ox); B.f[o + 1] = f32(f[v * 6 + 1] * c.sy + c.oy); B.f[o + 2] = z; B.f[o + 3] = 1;
+        B.u[o + 4] = u[v * 6 + 3]; B.f[o + 5] = 0; B.f[o + 6] = 0;
+      }
+      c.dev.DrawPrimitive(4, 0x144, B.b, N, 0x18);
+      return;
+    }
     const vx = (i) => ({ x: f[i * 6], y: f[i * 6 + 1], color: u[i * 6 + 3], u: 0, v: 0, uvUnwritten: true });
     for (let i = 0; i < this.fpl * this.count; i++) c.tri2d(vx(this.idx[3 * i]), vx(this.idx[3 * i + 1]), vx(this.idx[3 * i + 2]));
   }
@@ -705,7 +721,7 @@ export class Grid1Fx extends JaceEffect {
     for (let k = 4; k < 8; k++) view[k] = f32(view[k] * M.f64(0x435610));
     const UT = [0x3e480000, 0x3f470000, 0x3ef88000].map(bitsF), VT = [0x3e480000, 0x3e480000, 0x3f134000].map(bitsF);
     const f = this.verts.f;
-    this._fill(this.verts, W, H, t, this.show.remaster);
+    this._fill(this.verts, W, H, t, this.show.remaster, null, !!this.show.remaster);
     // REMASTER: the first pass draws a 3x finer grid (same closed-form surface, same pole taper)
     let mesh = this;
     if (this.show.remaster) {
@@ -715,7 +731,7 @@ export class Grid1Fx extends JaceEffect {
         let k = 0;
         for (let b = 0; b < FH - 1; b++) for (let a = 0; a < FW; a++) { const nx = (a + 1) % FW; this.fine.idx.set([b * FW + a, b * FW + nx, (b + 1) * FW + a, (b + 1) * FW + a, b * FW + nx, (b + 1) * FW + nx], k); k += 6; }
       }
-      this._fill(this.fine.verts, this.fine.W, this.fine.H, t, true);
+      this._fill(this.fine.verts, this.fine.W, this.fine.H, t, true, { W, H, E: this.E });
       mesh = this.fine;
     }
     const L = rot.slice(); L[12] = 0; L[13] = 0; L[14] = bitsF(0x43960000);   // (0, 0, 300)
@@ -732,7 +748,12 @@ export class Grid1Fx extends JaceEffect {
    *  term 50 S(u) S2(B) at the poles, where sin B = 0 should collapse each pole row to one point; its
    *  vertices are spread along the axis instead, a fan of slivers and a spike. The remaster fades that
    *  term (and only it) to zero over the 30 degrees around each pole. */
-  _fill(verts, W, H, t, taper) {
+  /** coarse (REMASTER ONLY): {W, H, E} — the eased colour fields of the original grid, computed by the
+   *  previous call; the fine grid interpolates them (bilinear, wrapping in u like the mesh) instead of
+   *  evaluating three more fields per vertex: the colours are seen only as Gouraud colour, which on
+   *  the original's own grid is exactly this interpolation. keep: store this grid's fields in this.E. */
+  _fill(verts, W, H, t, taper, coarse = null, keep = false) {
+    if (keep) this.E = (this.E && this.E.length === W * H * 3) ? this.E : new Float32Array(W * H * 3);
     const PI = M.f32(0x435578), f = verts.f, u32 = verts.u, P = this.table;
     // per frame, not per vertex: the four fields' coefficients and their times
     const qF = fieldCoeffs(P.subarray(0, 10), f32(-8), f32(16), true), q1 = fieldCoeffs(P.subarray(2, 12), f32(-8), f32(16));
@@ -754,10 +775,21 @@ export class Grid1Fx extends JaceEffect {
         f[o] = f32(Math.cos(Au + Au) * R * sinB);
         f[o + 2] = f32(Math.sin(Au + Au) * R * sinB);
         f[o + 1] = f32(R * Math.cos(Bv));
-        const c1 = f32((fieldQ(tc, u, v, q1) + ONE_D) * H05);
-        const c2 = f32((fieldQ(tc, u, v, q2) + ONE_D) * H05);
-        const c3 = f32((fieldQ(tc, u, v, q3) + ONE_D) * H05);
-        const e1 = f32(ease(c1)), e2 = f32(ease(c2)), e3 = f32(ease(c3));
+        let e1, e2, e3;
+        if (coarse) {
+          const cx = i * coarse.W / W, cy = j * (coarse.H - 1) / (H - 1);
+          const i0 = Math.floor(cx), j0 = Math.min(coarse.H - 2, Math.floor(cy)), fx = cx - i0, fy = cy - j0;
+          const ia = i0 % coarse.W, ib = (i0 + 1) % coarse.W, E = coarse.E;
+          const at = (ii, jj, k) => E[(jj * coarse.W + ii) * 3 + k];
+          const lerp2 = (k) => (at(ia, j0, k) * (1 - fx) + at(ib, j0, k) * fx) * (1 - fy) + (at(ia, j0 + 1, k) * (1 - fx) + at(ib, j0 + 1, k) * fx) * fy;
+          e1 = lerp2(0); e2 = lerp2(1); e3 = lerp2(2);
+        } else {
+          const c1 = f32((fieldQ(tc, u, v, q1) + ONE_D) * H05);
+          const c2 = f32((fieldQ(tc, u, v, q2) + ONE_D) * H05);
+          const c3 = f32((fieldQ(tc, u, v, q3) + ONE_D) * H05);
+          e1 = f32(ease(c1)); e2 = f32(ease(c2)); e3 = f32(ease(c3));
+          if (keep) { const q = (j * W + i) * 3; this.E[q] = e1; this.E[q + 1] = e2; this.E[q + 2] = e3; }
+        }
         const U = u * kU, V = f32(v + v);
         f[o + 4] = f32(U - Math.floor(U)); f[o + 5] = f32(V - Math.floor(V));
         u32[o + 3] = colorF(e1, e2, e3, 0);
