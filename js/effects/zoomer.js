@@ -135,10 +135,12 @@ class Zoomer {
 //  - mipmapped trilinear textures at the native resolution;
 //  - shun pinned to the last plate: the painting sits dead centre in image9a at full width, turned a
 //    quarter turn, so it is drawn rigidly attached to plate 9 and the girl's face registers with the
-//    plate's while the shun dissolves in. The zoom and the spin keep the original's rates and are
-//    slowed together onto the one pose where plate 9 holds shun exactly full frame and upright; the
-//    spin's rate is trimmed (by 4.1%, over the whole run) so its total lands there. From then on shun is the
-//    original's full-screen quad, and the logo fades up on the original's own schedule.
+//    plate's. The zoom and the spin keep the original's rates and are slowed together onto the one
+//    pose where plate 9 holds shun exactly full frame and upright; the spin's rate is trimmed (by
+//    4.1%, over the whole run) so its total lands there. ONLY THEN does shun fade in, over the
+//    settled plates, at the original's own rate (128 alpha/s: 2 s; coat / Solar, 2026-12-02 — it
+//    used to dissolve during the last 5 s of the deceleration, while still turning). From then on
+//    shun is the original's full-screen quad, and the logo fades up on the original's own schedule.
 const LOG4_6 = Math.log(6) / Math.log(4);
 const RATE_U = 0.2;                          // plates per second: 2^(0.4 t) is 4^(0.2 t)
 const SPIN = 0.1 * 1.4 * 3.1415;             // rad/s, the original's angle slope
@@ -172,9 +174,10 @@ Zoomer.prototype.drawRemaster = function (c, t) {
     const x0 = 0.5 - hw / 2, x1 = 0.5 + hw / 2, y0 = 0.5 - hh / 2, y1 = 0.5 + hh / 2;
     return [{ ...P(x0, y0), u: 0, v: 0 }, { ...P(x1, y0), u: 1, v: 0 }, { ...P(x0, y1), u: 0, v: v1 }, { ...P(x1, y1), u: 1, v: v1 }];
   };
-  const landed = t >= T_END;
-  const dissolve = smooth((t - (T_END - 5)) / 4);
-  if (be && !landed) {
+  const FADE = 255 / 128;                                // the original's shun fade: 128 alpha per second
+  const settled = t >= T_END + FADE;
+  const dissolve = Math.min(1, Math.max(0, (t - T_END) / FADE));
+  if (be && !settled) {
     const K0 = Math.max(0, Math.min(9, Math.floor(u))), f = u - K0;
     for (let j = 0; j < 5 && K0 + j <= 9; j++) {
       const size = 1.3 * Math.pow(4, f - j);
@@ -185,13 +188,13 @@ Zoomer.prototype.drawRemaster = function (c, t) {
     // shun on plate 9: full width of the plate, 4:3 (the texture's top 0.75 is the painting)
     if (dissolve > 0) be.remasterQuad(this.shun, pose(1.3 * Math.pow(4, u - 9), angle + SHUN_TURN, 1, 0.75, 0.75), dissolve);
   }
-  if (landed) {
+  if (settled) {
     c.setMode(5, 6); c.setZ(Z_SHUN);
     c.quad(RECT, 0xffffffff, this.shun, UVRECT);
   }
   if (this.flag && t - this.shunStart > K.ZERO) {
     const a = ftol((t - this.shunStart) * K.FADE_RATE);
-    if (a > 0x800 && landed) {
+    if (a > 0x800 && settled) {
       const b = a - 0x800 > 0xff ? 0xff : a - 0x800;
       c.setMode(5, 6); c.setZ(Z_LOGO);
       c.quad(RECT, ((b << 24) | 0xffffff) >>> 0, this.logo, UVRECT);
