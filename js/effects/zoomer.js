@@ -139,28 +139,43 @@ class Zoomer {
 //    pose where plate 9 holds shun exactly full frame and upright; the spin's rate is trimmed (by
 //    4.1%, over the whole run) so its total lands there. ONLY THEN does shun fade in, over the
 //    settled plates, at the original's own rate (128 alpha/s: 2 s; coat / Solar, 2026-12-02 — it
-//    used to dissolve during the last 5 s of the deceleration, while still turning). From then on
-//    shun is the original's full-screen quad, and the logo fades up on the original's own schedule.
+//    used to dissolve during the last 5 s of the deceleration, while still turning). shun then stays
+//    drawn at that pose (not the original's quad: see below), and the logo fades up on the
+//    original's own schedule.
 const LOG4_6 = Math.log(6) / Math.log(4);
 const RATE_U = 0.2;                          // plates per second: 2^(0.4 t) is 4^(0.2 t)
 const SPIN = 0.1 * 1.4 * 3.1415;             // rad/s, the original's angle slope
 const ANGLE0 = (Math.PI / 2) * 3.1415;       // the original's angle at t = 0
 // plate 9's half-diagonal when shun (its full width = the plate's side) fills the 640-wide screen
 const U_END = 9 + Math.log(Math.SQRT1_2 / 1.3) / Math.log(4);
-const GLIDE = 6;                             // seconds of deceleration (cubic ease-out)
 const TAU_END = (U_END + LOG4_6) / RATE_U;   // the profile's "time" when it stops
-const T_GLIDE = TAU_END - GLIDE / 3, T_END = T_GLIDE + GLIDE;
+/** THE ENDING'S SETTINGS (tuned with ?tune, web/js/tune.js; the page may replace them live through
+ *  show.remaster.zoomerEnd):
+ *   glide     seconds of deceleration (cubic ease-out) onto the final pose
+ *   offset    when shun's transition starts, in seconds from the moment the rotation stops
+ *             (negative: while still turning — shun is pinned to plate 9, so it turns with it)
+ *   duration  the transition's length in seconds (255/128: the original's shun fade, 128 alpha/s)
+ *   type      linear | smooth | easein | easeout (opacity curves); luma (shun's bright areas
+ *             first, dark last); radial (a soft circle grows from (cx, cy))
+ *   softness  the edge width of luma / radial, as a fraction of the sweep
+ *   cx, cy    radial's centre in the painting (0..1; the girl's face by default) */
+// tuned by coat / Solar with ?tune (2026-12-02): a 2 s glide, and a radial reveal from the face that
+// starts 2 s before the rotation stops and takes 1.95 s
+export const ZOOMER_END = { glide: 2, offset: -2, duration: 1.95, type: 'radial', softness: 0.15, cx: 0.66, cy: 0.33 };
+export const timing = (E) => { const T_GLIDE = TAU_END - E.glide / 3; return { T_GLIDE, T_END: T_GLIDE + E.glide }; };
 const SHUN_TURN = Math.PI / 2;         // shun relative to plate 9 (screen y down)
 const UPRIGHT = -3 * Math.PI / 4;            // plate angle whose texture is upright (corner a = angle + pi/2)
 const wrapPi = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 const SPIN_END = ANGLE0 + SPIN * TAU_END + wrapPi(UPRIGHT - SHUN_TURN - (ANGLE0 + SPIN * TAU_END));
 const SPIN_R = (SPIN_END - ANGLE0) / TAU_END;
 const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
-const profile = (t) => (t <= T_GLIDE ? t : T_GLIDE + GLIDE * (1 - Math.pow(1 - Math.min(1, (t - T_GLIDE) / GLIDE), 3)) / 3);
+const profile = (t, G, T_GLIDE) => (t <= T_GLIDE ? t : T_GLIDE + G * (1 - Math.pow(1 - Math.min(1, (t - T_GLIDE) / G), 3)) / 3);
+const CURVES = { linear: (p) => p, smooth, easein: (p) => p * p, easeout: (p) => 1 - (1 - p) * (1 - p) };
 
 Zoomer.prototype.drawRemaster = function (c, t) {
   const be = c.dev.backend;
-  const tau = profile(t), u = RATE_U * tau - LOG4_6, angle = ANGLE0 + SPIN_R * tau;
+  const E = this.show.remaster?.zoomerEnd ?? ZOOMER_END, { T_GLIDE, T_END } = timing(E);
+  const tau = profile(t, E.glide, T_GLIDE), u = RATE_U * tau - LOG4_6, angle = ANGLE0 + SPIN_R * tau;
   // a square plate of half-diagonal `size` (x-units: 1 = screen width), as 0x4188d0 places its corners
   // a plate of half-diagonal `size` (x-units: 1 = screen width) at `ang`, its corners where 0x4188d0
   // puts them (corner k at ang + pi/2 + k·pi/2: texture top-left, top-right, bottom-right, bottom-left).
@@ -174,9 +189,12 @@ Zoomer.prototype.drawRemaster = function (c, t) {
     const x0 = 0.5 - hw / 2, x1 = 0.5 + hw / 2, y0 = 0.5 - hh / 2, y1 = 0.5 + hh / 2;
     return [{ ...P(x0, y0), u: 0, v: 0 }, { ...P(x1, y0), u: 1, v: 0 }, { ...P(x0, y1), u: 0, v: v1 }, { ...P(x1, y1), u: 1, v: v1 }];
   };
-  const FADE = 255 / 128;                                // the original's shun fade: 128 alpha per second
-  const settled = t >= T_END + FADE;
-  const dissolve = Math.min(1, Math.max(0, (t - T_END) / FADE));
+  // the transition's progress; settled once the rotation has stopped AND the transition is done
+  const p = Math.min(1, Math.max(0, (t - (T_END + E.offset)) / Math.max(1e-3, E.duration)));
+  const settled = t >= T_END && p >= 1;
+  const fx = E.type === 'luma' || E.type === 'radial'
+    ? { mode: E.type === 'luma' ? 1 : 2, p, soft: E.softness, cx: E.cx, cy: E.cy } : null;
+  const dissolve = fx ? (p > 0 ? 1 : 0) : (CURVES[E.type] ?? CURVES.linear)(p);
   if (be && !settled) {
     const K0 = Math.max(0, Math.min(9, Math.floor(u))), f = u - K0;
     for (let j = 0; j < 5 && K0 + j <= 9; j++) {
@@ -186,11 +204,15 @@ Zoomer.prototype.drawRemaster = function (c, t) {
       be.remasterQuad(this.plates[K0 + j], pose(size, angle), a, j === 0 ? 2 : 0.85);
     }
     // shun on plate 9: full width of the plate, 4:3 (the texture's top 0.75 is the painting)
-    if (dissolve > 0) be.remasterQuad(this.shun, pose(1.3 * Math.pow(4, u - 9), angle + SHUN_TURN, 1, 0.75, 0.75), dissolve);
+    if (dissolve > 0) be.remasterQuad(this.shun, pose(1.3 * Math.pow(4, u - 9), angle + SHUN_TURN, 1, 0.75, 0.75), dissolve, 2, fx);
   }
   if (settled) {
-    c.setMode(5, 6); c.setZ(Z_SHUN);
-    c.quad(RECT, 0xffffffff, this.shun, UVRECT);
+    // shun stays drawn the way it arrived, at the final pose (full screen, upright). Handing over to
+    // the original's quad here made a one-frame jump: 0x417ef0 places its near corner at −1 px, so
+    // that quad spans 641x481 of the 640x480 screen — a pixel off the pinned pose, 2-4 device px at
+    // native resolution (measured: 1.38 levels of frame-to-frame change in one frame, ~0 around it).
+    if (be) be.remasterQuad(this.shun, pose(1.3 * Math.pow(4, u - 9), angle + SHUN_TURN, 1, 0.75, 0.75), 1);
+    else { c.setMode(5, 6); c.setZ(Z_SHUN); c.quad(RECT, 0xffffffff, this.shun, UVRECT); }
   }
   if (this.flag && t - this.shunStart > K.ZERO) {
     const a = ftol((t - this.shunStart) * K.FADE_RATE);

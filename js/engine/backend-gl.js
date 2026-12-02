@@ -357,7 +357,11 @@ void main() {
    *  `alpha` (0..1), and an optional radial feather (smoothstep(feather, 1, r) on the plate's own uv,
    *  r = 1 at the edge midpoints; feather >= 1.5: none). corners: 4 x {x, y, u, v}, in strip order
    *  (top-left, top-right, bottom-left, bottom-right). Depth is neither tested nor written. */
-  remasterQuad(img, corners, alpha, feather = 2) {
+  /** fx (optional): a per-pixel transition over the quad's own 0..1 coordinates, at progress p —
+   *  {mode: 1, p, soft}: luminance dissolve (bright texels first): alpha = smoothstep around a
+   *  threshold that sweeps from 1 + soft down to −soft; {mode: 2, p, soft, cx, cy}: radial reveal, a
+   *  soft circle from (cx, cy) growing past the farthest corner (distances in the quad's 4:3 units). */
+  remasterQuad(img, corners, alpha, feather = 2, fx = null) {
     if (!img || alpha <= 0.002) return;
     const gl = this.gl, d = this.d;
     if (!this.rq) {
@@ -370,11 +374,23 @@ void main() { vUV = aUV; vL = aLocal; gl_Position = vec4(aPos.x / 320.0 - 1.0, 1
       gl.attachShader(p, sh(gl.FRAGMENT_SHADER, `#version 300 es
 precision highp float;
 in vec2 vUV; in vec2 vL; uniform sampler2D uTex; uniform float uAlpha, uFeather;
+uniform int uMode; uniform float uP, uSoft; uniform vec2 uC;
 out vec4 o;
 void main() {
   float r = length((vL - 0.5) * 2.0);
   float a = uAlpha * (uFeather > 1.5 ? 1.0 : 1.0 - smoothstep(uFeather, 1.0, r));
-  o = vec4(texture(uTex, vUV).rgb * a, a);
+  vec3 c = texture(uTex, vUV).rgb;
+  if (uMode == 1) {
+    float thr = 1.0 + uSoft - uP * (1.0 + 2.0 * uSoft);
+    a *= smoothstep(thr - uSoft, thr + uSoft, dot(c, vec3(0.299, 0.587, 0.114)));
+  } else if (uMode == 2) {
+    vec2 k = vec2(4.0 / 3.0, 1.0);
+    float rmax = max(max(length((vec2(0.0, 0.0) - uC) * k), length((vec2(1.0, 0.0) - uC) * k)),
+                     max(length((vec2(0.0, 1.0) - uC) * k), length((vec2(1.0, 1.0) - uC) * k)));
+    float d = length((vL - uC) * k) / rmax, R = uP * (1.0 + 2.0 * uSoft) - uSoft;
+    a *= 1.0 - smoothstep(R - uSoft, R + uSoft, d);
+  }
+  o = vec4(c * a, a);
 }`));
       gl.bindAttribLocation(p, 0, 'aPos'); gl.bindAttribLocation(p, 1, 'aUV'); gl.bindAttribLocation(p, 2, 'aLocal');
       gl.linkProgram(p);
@@ -385,7 +401,8 @@ void main() {
       gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 24, 8);
       gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 24, 16);
       gl.bindVertexArray(null);
-      this.rq = { p, vao, vbo, uTex: gl.getUniformLocation(p, 'uTex'), uAlpha: gl.getUniformLocation(p, 'uAlpha'), uFeather: gl.getUniformLocation(p, 'uFeather'), tex: new Map(), aniso: gl.getExtension('EXT_texture_filter_anisotropic') };
+      this.rq = { p, vao, vbo, uTex: gl.getUniformLocation(p, 'uTex'), uAlpha: gl.getUniformLocation(p, 'uAlpha'), uFeather: gl.getUniformLocation(p, 'uFeather'),
+        uMode: gl.getUniformLocation(p, 'uMode'), uP: gl.getUniformLocation(p, 'uP'), uSoft: gl.getUniformLocation(p, 'uSoft'), uC: gl.getUniformLocation(p, 'uC'), tex: new Map(), aniso: gl.getExtension('EXT_texture_filter_anisotropic') };
     }
     const R = this.rq;
     let t = R.tex.get(img.hash);
@@ -414,6 +431,7 @@ void main() {
     gl.bindBuffer(gl.ARRAY_BUFFER, R.vbo); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t); gl.bindSampler(0, R.sampler);
     gl.uniform1i(R.uTex, 0); gl.uniform1f(R.uAlpha, alpha); gl.uniform1f(R.uFeather, feather);
+    gl.uniform1i(R.uMode, fx?.mode ?? 0); gl.uniform1f(R.uP, fx?.p ?? 1); gl.uniform1f(R.uSoft, Math.max(1e-3, fx?.soft ?? 0.15)); gl.uniform2f(R.uC, fx?.cx ?? 0.5, fx?.cy ?? 0.5);
     gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.disable(gl.CULL_FACE);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

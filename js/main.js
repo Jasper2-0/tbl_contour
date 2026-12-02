@@ -163,11 +163,18 @@ async function boot() {
   if (inspect) installAdapter();
 
   let src = null; let raf = 0;
-  const play = async () => {
+  /** fromSec: start the show and the music this far in (the ?tune panel's "play from"); 0 = the top. */
+  const play = async (fromSec = 0) => {
+    if (typeof fromSec !== 'number') fromSec = 0;
     audio ??= new AudioContext();                 // synchronously inside the click / key event
     if (audio.state !== 'running') await audio.resume().catch(() => {});
     status.textContent = audio.state === 'running' ? '' : 'no sound: the browser did not allow audio to start (click play again)';
-    src?.stop(); src = audio.createBufferSource(); src.buffer = music; src.connect(audio.destination);
+    src?.stop(); src = null;
+    // from a later point: the show stepped there first, on the oracle's 100 ms grid (its state is a
+    // function of the step sequence) — BEFORE the music is scheduled, or the music would run on
+    // while the replay blocks and the picture would jump to catch up
+    const show = fromSec > 0 ? replay(gridTo(fromSec)) : newShow(); show.quitUs = quitUs;
+    src = audio.createBufferSource(); src.buffer = music; src.connect(audio.destination);
     // SAFARI (26.6, measured over WebDriver 2026-12-01): on a FRESH context, currentTime read after
     // resume() in the click reported 121875.8 s — and kept advancing smoothly from there for a while
     // (so no continuity test catches it) before the context's real clock took over from ~0. The
@@ -175,9 +182,8 @@ async function boot() {
     // good: the music played over a frozen picture. The anchor is taken as usual; seconds() below
     // re-anchors it when the running clock is absurdly far from it.
     const lat = audio.outputLatency || audio.baseLatency || 0;
-    let t0 = audio.currentTime + 0.05 + lat;
-    src.start(t0 - lat);
-    const show = newShow(); show.quitUs = quitUs;
+    let t0 = audio.currentTime + 0.05 + lat - fromSec;
+    src.start(t0 + fromSec - lat, fromSec);
     document.body.classList.remove('ended'); document.body.classList.add('playing');
     cancelAnimationFrame(raf);
     // The show clock is the audio clock (the original's is the waveOut play position). If it does
@@ -185,7 +191,7 @@ async function boot() {
     // device; a Bluetooth device still waking up can take a second), after 300 ms when it stalls
     // mid-show. When the audio clock moves again it takes back over, and the show clock never runs
     // backwards: the picture holds until the sound catches up.
-    let lastA = audio.currentTime, lastMove = performance.now(), moved = false, wall = false, wallFrom = 0, wallBase = 0, shown = 0;
+    let lastA = audio.currentTime, lastMove = performance.now(), moved = false, wall = false, wallFrom = 0, wallBase = fromSec, shown = fromSec;
     const seconds = () => {
       const now = performance.now(), a = audio.currentTime;
       if (a !== lastA) {
@@ -198,7 +204,7 @@ async function boot() {
       }
       // an anchor absurdly far from the running clock (Safari's, above) is re-anchored to it: the
       // music started at once when the bogus schedule time passed, so "now" is its start
-      if (!wall && moved && Math.abs(a - t0) > 600) { t0 = a; console.warn('[contour audio] re-anchored the show clock'); }
+      if (!wall && moved && Math.abs(a - t0) > 600) { t0 = a - shown; console.warn('[contour audio] re-anchored the show clock'); }
       shown = Math.max(shown, wall ? wallBase + (now - wallFrom) / 1000 : a - t0);
       return shown;
     };
@@ -222,7 +228,12 @@ async function boot() {
     document.body.classList.remove('playing'); document.body.classList.add('ended');
     startEl.textContent = 'play again';
   };
-  startEl.addEventListener('click', play);
+  startEl.addEventListener('click', () => play());
+  // ?tune: the panel that tunes the zoomer's ending live (web/js/tune.js); loaded only when asked for
+  if (params.has('tune') && remaster) {
+    import('./tune.js').then(({ installTuner }) => installTuner({ remaster, play, stop, scrub: (sec) => replay(gridTo(sec)) }))
+      .catch((e) => { status.textContent = `tune panel: ${e.message}`; });
+  }
   document.addEventListener('keydown', (e) => {
     if (e.key === 'f' || e.key === 'F') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.().catch(() => {}); }
     if ((e.key === ' ' || e.key === 'Enter') && !startEl.disabled && !document.body.classList.contains('playing')) { e.preventDefault(); play(); }
